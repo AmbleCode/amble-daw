@@ -6,23 +6,33 @@ import { createHostBridge, type FrameWindow, type HostBridge } from "./host-brid
 import { dawThemeVariables } from "./theme";
 
 /**
- * The studio is a static web app the desktop serves on its own origin (addon-web), shown here in a
- * frame. Spike status: the origin name and the frame element are unverified in a running Amble; see
- * docs/FEASIBILITY.md "What could not be tested".
+ * The studio is a static web app the desktop serves on its own origin (addon-web), shown here in an
+ * Electron web view of its own so the page is cross-origin isolated. Not yet run in a live Amble
+ * desktop: see docs/FEASIBILITY.md "What could not be tested".
  */
 export const STUDIO_ORIGIN = "paseo://addon-amble-daw";
 export const STUDIO_URL = `${STUDIO_ORIGIN}/index.html`;
 const POLL_MS = 1_000;
 
-interface DomFrame { src: string; title: string; style: Record<string, string>; contentWindow: FrameWindow | null; setAttribute(name: string, value: string): void; remove(): void }
-interface BrowserWindow {
-  document: { createElement(tag: "iframe"): DomFrame };
-  addEventListener(type: "message", listener: (event: { source: unknown; origin: string; data: unknown }) => void): void;
-  removeEventListener(type: "message", listener: (event: { source: unknown; origin: string; data: unknown }) => void): void;
+export const STUDIO_PARTITION = "persist:amble-addon-amble-daw";
+/** The channel the desktop's guest preload relays on; repeated from the desktop add-on web view. */
+export const RELAY_CHANNEL = "lyre:addon-web:message";
+
+interface WebviewElement {
+  src: string;
+  partition: string;
+  title: string;
+  style: Record<string, string>;
+  setAttribute(name: string, value: string): void;
+  send(channel: string, text: string): void;
+  addEventListener(type: "ipc-message", listener: (event: { channel: string; args: unknown[] }) => void): void;
+  remove(): void;
 }
-const browserWindow = (): BrowserWindow | null => {
-  const w = (globalThis as { window?: Partial<BrowserWindow> }).window;
-  return w?.document && w.addEventListener ? (w as BrowserWindow) : null;
+interface BrowserDocument { createElement(tag: "webview"): WebviewElement }
+const browserDocument = (): BrowserDocument | null => {
+  const w = (globalThis as { window?: { document?: BrowserDocument; paseoDesktop?: unknown } }).window;
+  // Only the desktop app can show the studio: it serves the page and isolates it.
+  return w?.document && w.paseoDesktop ? w.document : null;
 };
 
 type Props = Omit<PluginWorkspacePanelProps, "params" | "revision" | "tab">;
@@ -45,21 +55,29 @@ function Studio({ theme, workspaceId, projectId }: Props & { projectId: string }
   const variables = useMemo(() => dawThemeVariables(theme), [theme]);
 
   useEffect(() => {
-    const browser = browserWindow();
+    const doc = browserDocument();
     const host = hostRef.current;
-    if (!browser || !host) { setStatus("unavailable"); return; }
-    const frame = browser.document.createElement("iframe");
-    // Spike: the studio needs crossOriginIsolated, which the host must provide (see FEASIBILITY.md).
-    frame.setAttribute("allow", "cross-origin-isolated; autoplay; midi; microphone");
-    frame.title = "Amble DAW";
-    frame.style.position = "absolute"; frame.style.inset = "0"; frame.style.width = "100%"; frame.style.height = "100%"; frame.style.border = "0";
-    frame.src = STUDIO_URL;
-    host.appendChild(frame);
-    const bridge = createHostBridge({ get window() { return frame.contentWindow; }, origin: STUDIO_ORIGIN }, () => setStatus("ready"));
+    if (!doc || !host) { setStatus("unavailable"); return; }
+    const view = doc.createElement("webview");
+    view.title = "Amble DAW";
+    // The desktop only attaches a web view with exactly this address and partition, and gives it a
+    // sandbox with no Node, no network and its own storage that survives restarts.
+    view.setAttribute("partition", STUDIO_PARTITION);
+    view.partition = STUDIO_PARTITION;
+    view.style.position = "absolute"; view.style.inset = "0"; view.style.width = "100%"; view.style.height = "100%"; view.style.border = "0";
+    view.src = STUDIO_URL;
+    // The bridge sees the web view as a window: what it posts goes to the page through the relay.
+    const target: FrameWindow = { postMessage: (message) => { try { view.send(RELAY_CHANNEL, JSON.stringify(message)); } catch { /* not attached yet */ } } };
+    const bridge = createHostBridge({ window: target, origin: STUDIO_ORIGIN }, () => setStatus("ready"));
     bridgeRef.current = bridge;
-    const onMessage = (event: { source: unknown; origin: string; data: unknown }) => { bridge.handle(event); };
-    browser.addEventListener("message", onMessage);
-    return () => { browser.removeEventListener("message", onMessage); bridge.dispose(); bridgeRef.current = null; frame.remove(); };
+    view.addEventListener("ipc-message", (event) => {
+      if (event.channel !== RELAY_CHANNEL || typeof event.args[0] !== "string") return;
+      let data: unknown;
+      try { data = JSON.parse(event.args[0]); } catch { return; }
+      bridge.handle({ source: target, origin: STUDIO_ORIGIN, data });
+    });
+    host.appendChild(view);
+    return () => { bridge.dispose(); bridgeRef.current = null; view.remove(); };
   }, []);
 
   useEffect(() => { bridgeRef.current?.setTheme(variables); }, [variables, status]);
@@ -90,7 +108,7 @@ function Studio({ theme, workspaceId, projectId }: Props & { projectId: string }
       <View ref={(node) => { hostRef.current = node as unknown as { appendChild(child: unknown): void } | null; }} style={{ flex: 1, position: "relative" }} />
       {status !== "ready" ? (
         <View pointerEvents="none" style={{ position: "absolute", left: 12, bottom: 8 }}>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{status === "unavailable" ? "DAW_UNAVAILABLE: needs the desktop app." : "Starting the studio"}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{status === "unavailable" ? "DAW_UNAVAILABLE: Amble DAW needs the Amble desktop app." : "Starting the studio"}</Text>
         </View>
       ) : null}
     </View>

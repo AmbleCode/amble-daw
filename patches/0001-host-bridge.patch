@@ -36,7 +36,7 @@ new file mode 100644
 index 0000000..e39a8ca
 --- /dev/null
 +++ b/packages/app/studio/src/script/HostBridge.ts
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,116 @@
 +import {isDefined, Nullable, tryCatch, UUID} from "@opendaw/lib-std"
 +import {StudioService} from "@/service/StudioService"
 +
@@ -113,17 +113,43 @@ index 0000000..e39a8ca
 +        }
 +    }
 +
++    type Relay = {
++        readonly toHost: (text: string) => void
++        readonly onHostMessage: (callback: (text: string) => void) => void
++    }
++
++    // In Amble's web view the page is top level; the desktop's preload exposes a relay to the panel.
++    // Framed in a page, the panel is `window.parent`.
++    const relayOf = (): Nullable<Relay> => {
++        const found: unknown = Reflect.get(window, "ambleAddonRelay")
++        return isRecord(found) && typeof found["toHost"] === "function" && typeof found["onHostMessage"] === "function"
++            ? found as unknown as Relay : null
++    }
++
 +    export const install = (service: StudioService): void => {
-+        if (window.parent === window) {return}
-+        window.addEventListener("message", async (event: MessageEvent) => {
-+            if (event.source !== window.parent) {return}
-+            const data: unknown = event.data
++        const relay = relayOf()
++        if (relay === null && window.parent === window) {return}
++        const send = (message: unknown): void => {
++            if (relay !== null) {relay.toHost(JSON.stringify(message))} else {tryCatch(() => window.parent.postMessage(message, "*"))}
++        }
++        const handle = async (data: unknown): Promise<void> => {
 +            if (isThemeRequest(data)) {applyTheme(data.variables); return}
 +            if (!isToolRequest(data)) {return}
 +            const outcome = await call(service, data.name, data.arguments)
-+            const reply = {channel: "amble-daw", kind: "result", id: data.id, ...outcome}
-+            tryCatch(() => window.parent.postMessage(reply, "*"))
-+        })
-+        window.parent.postMessage({channel: "amble-daw", kind: "ready"}, "*")
++            send({channel: "amble-daw", kind: "result", id: data.id, ...outcome})
++        }
++        if (relay !== null) {
++            relay.onHostMessage(text => {
++                let parsed: unknown
++                try {parsed = JSON.parse(text)} catch {return}
++                void handle(parsed)
++            })
++        } else {
++            window.addEventListener("message", (event: MessageEvent) => {
++                if (event.source !== window.parent) {return}
++                void handle(event.data)
++            })
++        }
++        send({channel: "amble-daw", kind: "ready"})
 +    }
 +}

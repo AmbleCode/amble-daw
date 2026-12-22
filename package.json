@@ -1,0 +1,21 @@
+{
+  "name": "amble-daw",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Optional Amble DAW add-on: the real openDAW studio in the workspace panel, edited by Amble agents through native tools.",
+  "license": "AGPL-3.0-or-later",
+  "files": ["amble-plugin.json","index.client.tsx","index.server.ts","client","server","shared","editor-web","!server/**/*.test.ts","!shared/**/*.test.ts","!client/**/*.test.ts","README.md","LICENSE","NOTICE.md","CHANGES.md","patches","assets"],
+  "type": "module",
+  "scripts": { "typecheck": "tsc --noEmit -p tsconfig.json", "test": "vitest run", "manifest": "node scripts/make-manifest.mjs editor-web" },
+  "devDependencies": {
+    "@amble/plugin": "0.16.1",
+    "@getpaseo/client": "0.11.2",
+    "@types/node": "^22.0.0",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.6",
+    "zod": "4.6.7"
+  }
+}

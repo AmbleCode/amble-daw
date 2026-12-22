@@ -1,0 +1,1 @@
+Headless Chrome probes used for docs/FEASIBILITY.md. Usage: node server.mjs <studio dist> 8765 isolated (EVAL=1 adds unsafe-eval), then node bridge-probe.mjs. They import playwright-core from the Amble checkout.

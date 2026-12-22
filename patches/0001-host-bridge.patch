@@ -1,0 +1,129 @@
+diff --git a/packages/app/studio/src/boot.ts b/packages/app/studio/src/boot.ts
+index 78d19e1..a9a36db 100644
+--- a/packages/app/studio/src/boot.ts
++++ b/packages/app/studio/src/boot.ts
+@@ -8,6 +8,7 @@ if (localStorage.getItem("opendaw-suppress-unload-guard") !== null) {
+ import {App} from "@/ui/App.tsx"
+ import {EmptyExec, Errors, isDefined, isInstanceOf, panic, Progress, RuntimeNotification, RuntimeNotifier, UUID} from "@opendaw/lib-std"
+ import {StudioService} from "@/service/StudioService"
++import {HostBridge} from "@/script/HostBridge"
+ import {PluginCatalogue, PluginResolver, SampleMetaData, SoundfontMetaData} from "@opendaw/studio-adapters"
+ import {Dialogs} from "@/ui/components/dialogs.tsx"
+ import {PluginEditorModules} from "@/ui/plugins/PluginEditorModules"
+@@ -193,6 +194,7 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
+         sampleManager, soundfontManager, chainedSampleProvider, chainedSoundfontProvider, chainedWclapProvider,
+         cloudAuthManager, buildInfo)
+     StudioShortcutManager.install(service)
++    HostBridge.install(service)
+     if (isDefined(context.playbackStats)) {
+         new BufferUnderrunDetector(context.playbackStats, service.engine)
+     }
+diff --git a/packages/app/studio/src/script/AgentConnection.ts b/packages/app/studio/src/script/AgentConnection.ts
+index 6e40694..ab1f6fe 100644
+--- a/packages/app/studio/src/script/AgentConnection.ts
++++ b/packages/app/studio/src/script/AgentConnection.ts
+@@ -187,6 +187,8 @@ export class AgentConnection {
+         writeStorage(AgentConnection.TokenKey, JSON.stringify(next))
+     }
+ 
++    callTool(name: string, args: unknown): Promise<AgentToolResult> {return this.#callTool(name, args)}
++
+     async #callTool(name: string, args: unknown): Promise<AgentToolResult> {
+         if (name !== "begin_task" && name !== "end_task" && !this.#cancelled && this.#task.isEmpty()) {
+             this.#beginTask(AgentConnection.ReadingTitle)
+diff --git a/packages/app/studio/src/script/HostBridge.ts b/packages/app/studio/src/script/HostBridge.ts
+new file mode 100644
+index 0000000..e39a8ca
+--- /dev/null
++++ b/packages/app/studio/src/script/HostBridge.ts
+@@ -0,0 +1,90 @@
++import {isDefined, Nullable, tryCatch, UUID} from "@opendaw/lib-std"
++import {StudioService} from "@/service/StudioService"
++
++type ToolRequest = {
++    readonly channel: "amble-daw"
++    readonly kind: "tool"
++    readonly id: number
++    readonly name: string
++    readonly arguments: unknown
++}
++
++type ThemeRequest = {
++    readonly channel: "amble-daw"
++    readonly kind: "theme"
++    readonly variables: Readonly<Record<string, string>>
++}
++
++const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null
++
++const isToolRequest = (value: unknown): value is ToolRequest =>
++    isRecord(value) && value["channel"] === "amble-daw" && value["kind"] === "tool"
++    && typeof value["id"] === "number" && typeof value["name"] === "string"
++
++const isThemeRequest = (value: unknown): value is ThemeRequest =>
++    isRecord(value) && value["channel"] === "amble-daw" && value["kind"] === "theme" && isRecord(value["variables"])
++
++const numberOf = (args: unknown, name: string): Nullable<number> => {
++    const value = isRecord(args) ? args[name] : undefined
++    return typeof value === "number" && Number.isFinite(value) ? value : null
++}
++
++export namespace HostBridge {
++    const style = document.createElement("style")
++
++    const applyTheme = (variables: Readonly<Record<string, string>>): void => {
++        const rules = Object.entries(variables)
++            .filter(([name, value]) => /^--color-[a-z-]+$/.test(name) && /^[#a-zA-Z0-9(),.%\s/-]+$/.test(value))
++            .map(([name, value]) => `${name}: ${value} !important;`)
++        style.textContent = `:root { ${rules.join(" ")} }`
++        if (!style.isConnected) {document.head.appendChild(style)}
++    }
++
++    const call = async (service: StudioService, name: string, args: unknown): Promise<{ text: string, isError: boolean }> => {
++        const project = service.optProject.unwrapOrUndefined()
++        switch (name) {
++            case "amble_get_project": {
++                if (!isDefined(project)) {return {text: JSON.stringify({open: false}), isError: false}}
++                const audioUnits = project.rootBoxAdapter.audioUnits.adapters()
++                    .map(unit => ({uuid: UUID.toString(unit.uuid), type: unit.type, label: unit.label}))
++                return {
++                    text: JSON.stringify({
++                        open: true,
++                        name: service.profile.meta.name,
++                        bpm: project.timelineBox.bpm.getValue(),
++                        audioUnits,
++                        canUndo: project.editing.canUndo(),
++                        canRedo: project.editing.canRedo()
++                    }), isError: false
++                }
++            }
++            case "amble_set_bpm": {
++                const bpm = numberOf(args, "bpm")
++                if (!isDefined(project)) {return {text: "No project is open.", isError: true}}
++                if (bpm === null || bpm < 30 || bpm > 1000) {return {text: "bpm must be a number from 30 to 1000.", isError: true}}
++                project.editing.modify(() => project.timelineBox.bpm.setValue(bpm))
++                return {text: "ok", isError: false}
++            }
++            case "amble_undo":
++                return isDefined(project) && project.editing.undo() ? {text: "ok", isError: false} : {text: "Nothing to undo.", isError: true}
++            case "amble_redo":
++                return isDefined(project) && project.editing.redo() ? {text: "ok", isError: false} : {text: "Nothing to redo.", isError: true}
++            default:
++                return service.agentConnection.callTool(name, args)
++        }
++    }
++
++    export const install = (service: StudioService): void => {
++        if (window.parent === window) {return}
++        window.addEventListener("message", async (event: MessageEvent) => {
++            if (event.source !== window.parent) {return}
++            const data: unknown = event.data
++            if (isThemeRequest(data)) {applyTheme(data.variables); return}
++            if (!isToolRequest(data)) {return}
++            const outcome = await call(service, data.name, data.arguments)
++            const reply = {channel: "amble-daw", kind: "result", id: data.id, ...outcome}
++            tryCatch(() => window.parent.postMessage(reply, "*"))
++        })
++        window.parent.postMessage({channel: "amble-daw", kind: "ready"}, "*")
++    }
++}

@@ -1,0 +1,33 @@
+import { createRequire } from "node:module";
+const require = createRequire("C:/Users/Jon/Documents/GitHub/Amble/app/node_modules/");
+const { chromium } = require("playwright-core");
+const b = await chromium.launch({ executablePath: "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: true });
+const page = await (await b.newContext({ viewport: { width: 1400, height: 800 } })).newPage();
+const logs = [];
+page.on("console", m => { if (m.type() === "error" && !/opendaw\.(studio|community)|CSP|Content Security/.test(m.text())) logs.push(m.text().slice(0, 240)); });
+page.on("pageerror", e => logs.push("PAGEERROR " + String(e).slice(0, 240)));
+await page.goto("http://127.0.0.1:8765/parent.html");
+await page.evaluate(() => {
+  window.__msgs = []; window.__id = 1;
+  window.addEventListener("message", e => window.__msgs.push(e.data));
+  window.callTool = (name, args) => new Promise((res) => { const id = window.__id++; const h = (e) => { if (e.data && e.data.id === id) { window.removeEventListener("message", h); res(e.data); } }; window.addEventListener("message", h); document.getElementById("f").contentWindow.postMessage({ channel: "amble-daw", kind: "tool", id, name, arguments: args }, "*"); });
+});
+await page.waitForFunction(() => window.__msgs.some(m => m && m.channel === "amble-daw" && m.kind === "ready"), null, { timeout: 60000 });
+console.log("ready message received");
+const call = async (n, a) => { const r = await Promise.race([page.evaluate(([n, a]) => window.callTool(n, a), [n, a]), new Promise(r => setTimeout(() => r({ timeout: true }), 30000))]); console.log(n, JSON.stringify(a).slice(0, 80), "->", JSON.stringify(r).slice(0, 400)); return r; };
+await call("amble_get_project", {});
+await call("run_script", { code: "const p = openDAW.newProject('Spike'); p.bpm = 100; p.openInStudio(); return 'made'" });
+await page.waitForTimeout(3000);
+await call("amble_get_project", {});
+await call("amble_set_bpm", { bpm: 90 });
+await call("amble_get_project", {});
+await call("amble_undo", {});
+await call("amble_get_project", {});
+// theme
+const frame = page.frames().find(f => f !== page.mainFrame());
+await page.evaluate(() => document.getElementById("f").contentWindow.postMessage({ channel: "amble-daw", kind: "theme", variables: { "--color-background": "rgb(40, 0, 60)", "--color-panel-background": "rgb(60, 0, 90)", "--color-blue": "rgb(255, 0, 128)" } }, "*"));
+await page.waitForTimeout(500);
+console.log("computed:", JSON.stringify(await frame.evaluate(() => ({ bg: getComputedStyle(document.documentElement).getPropertyValue("--color-background"), body: getComputedStyle(document.body).backgroundColor, bright: getComputedStyle(document.documentElement).getPropertyValue("--color-bright") }))));
+await page.screenshot({ path: "shot-bridge.png" });
+console.log("errors:", logs.slice(0, 8));
+await b.close();

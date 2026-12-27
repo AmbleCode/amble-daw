@@ -4,7 +4,7 @@
 set -euo pipefail
 SCRATCH="$(cd "$1" && pwd)"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-SHA=e22c23758260927037de75aa9d836f645a46b2a7
+SHA=00a9bf1ebab35f650b9eb35b760068e61795d80d
 SRC="$SCRATCH/opendaw-src"
 if [ ! -d "$SRC/.git" ]; then
   git init -q "$SRC"; git -C "$SRC" remote add origin https://github.com/andremichelle/openDAW.git
@@ -14,7 +14,7 @@ cd "$SRC"
 [ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund
 npx turbo run build --continue --filter="@opendaw/app-studio^..." --filter="!@opendaw/stock-plugins" --filter="!@opendaw/studio-core-wasm" || echo "turbo reported failures; checking outputs below"
 mkdir -p "$SCRATCH/npm" && cd "$SCRATCH/npm"
-npm pack @opendaw/studio-core-wasm@0.3.11 @opendaw/stock-plugins@0.0.9 --silent
+npm pack @opendaw/studio-core-wasm@0.3.12 @opendaw/stock-plugins@0.0.10 --silent
 for p in studio-core-wasm:core-wasm stock-plugins:stock-plugins; do
   pkg="${p%%:*}"; dir="${p##*:}"; rm -rf "x-$pkg"; mkdir "x-$pkg"; tar xzf opendaw-$pkg-*.tgz -C "x-$pkg"
   rm -rf "$SRC/packages/studio/$dir/dist"; cp -r "x-$pkg/package/dist" "$SRC/packages/studio/$dir/dist"

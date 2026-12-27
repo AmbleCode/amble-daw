@@ -1,7 +1,7 @@
 # Changes to openDAW
 
 Amble DAW does not fork openDAW. It builds the upstream studio at commit
-`e22c23758260927037de75aa9d836f645a46b2a7` (`@opendaw/app-studio` 0.6.9) with the patches in `patches/`.
+`00a9bf1ebab35f650b9eb35b760068e61795d80d` (`@opendaw/app-studio` 0.6.10) with the patches in `patches/`.
 
 | Patch | Files | What and why |
 | --- | --- | --- |

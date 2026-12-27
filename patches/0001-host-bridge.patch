@@ -1,5 +1,5 @@
 diff --git a/packages/app/studio/src/boot.ts b/packages/app/studio/src/boot.ts
-index 78d19e1..a9a36db 100644
+index 305c9ae..9f0e39c 100644
 --- a/packages/app/studio/src/boot.ts
 +++ b/packages/app/studio/src/boot.ts
 @@ -8,6 +8,7 @@ if (localStorage.getItem("opendaw-suppress-unload-guard") !== null) {
@@ -10,30 +10,30 @@ index 78d19e1..a9a36db 100644
  import {PluginCatalogue, PluginResolver, SampleMetaData, SoundfontMetaData} from "@opendaw/studio-adapters"
  import {Dialogs} from "@/ui/components/dialogs.tsx"
  import {PluginEditorModules} from "@/ui/plugins/PluginEditorModules"
-@@ -193,6 +194,7 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
-         sampleManager, soundfontManager, chainedSampleProvider, chainedSoundfontProvider, chainedWclapProvider,
+@@ -195,6 +196,7 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
          cloudAuthManager, buildInfo)
      StudioShortcutManager.install(service)
+     ProjectTitle.install(service.projectProfileService, document)
 +    HostBridge.install(service)
      if (isDefined(context.playbackStats)) {
          new BufferUnderrunDetector(context.playbackStats, service.engine)
      }
 diff --git a/packages/app/studio/src/script/AgentConnection.ts b/packages/app/studio/src/script/AgentConnection.ts
-index 6e40694..ab1f6fe 100644
+index 6fe7d90..4e7b598 100644
 --- a/packages/app/studio/src/script/AgentConnection.ts
 +++ b/packages/app/studio/src/script/AgentConnection.ts
-@@ -187,6 +187,8 @@ export class AgentConnection {
+@@ -227,6 +227,8 @@ export class AgentConnection {
          writeStorage(AgentConnection.TokenKey, JSON.stringify(next))
      }
  
 +    callTool(name: string, args: unknown): Promise<AgentToolResult> {return this.#callTool(name, args)}
 +
      async #callTool(name: string, args: unknown): Promise<AgentToolResult> {
-         if (name !== "begin_task" && name !== "end_task" && !this.#cancelled && this.#task.isEmpty()) {
+         if (name !== "begin_task" && name !== "end_task" && name !== "test_tutorial" && !this.#cancelled && this.#task.isEmpty()) {
              this.#beginTask(AgentConnection.ReadingTitle)
 diff --git a/packages/app/studio/src/script/HostBridge.ts b/packages/app/studio/src/script/HostBridge.ts
 new file mode 100644
-index 0000000..e39a8ca
+index 0000000..0b31d41
 --- /dev/null
 +++ b/packages/app/studio/src/script/HostBridge.ts
 @@ -0,0 +1,116 @@
